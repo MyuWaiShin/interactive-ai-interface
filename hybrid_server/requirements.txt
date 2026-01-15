@@ -1,0 +1,29 @@
+# Voice Mode AI - Python Dependencies
+
+# Core APIs
+anthropic>=0.18.0  # For Claude LLM
+
+# Local Audio Processing (FREE - runs on your machine)
+faster-whisper>=0.10.0  # For Speech-to-Text (local, free)
+piper-tts>=1.2.0  # For Text-to-Speech (local, free)
+onnxruntime>=1.16.0  # Required for Piper TTS
+
+# Web Framework (Server)
+fastapi>=0.104.0
+uvicorn[standard]>=0.24.0
+
+# Environment Variables
+python-dotenv>=1.0.0
+
+# Audio Processing
+numpy>=1.24.0
+soundfile>=0.12.1
+sounddevice>=0.4.6
+
+# Desktop Application (PyQt6)
+PyQt6>=6.6.0
+PyQt6-Qt6>=6.6.0
+PyQt6-sip>=13.6.0
+
+# HTTP Client
+requests>=2.31.0

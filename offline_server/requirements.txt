@@ -1,0 +1,38 @@
+# Voice Assistant AI - Free Version (No OpenAI STT/TTS costs)
+
+# Core OpenAI API (only for LLM - gpt-4o-mini is very cheap, ~$0.0001 per request)
+openai>=1.0.0
+
+# Web Framework (Server)
+fastapi>=0.104.0
+uvicorn[standard]>=0.24.0
+
+# Environment Variables
+python-dotenv>=1.0.0
+
+# Audio Processing
+numpy>=1.24.0
+soundfile>=0.12.1
+sounddevice>=0.4.6
+
+# Desktop Application (PyQt6)
+PyQt6>=6.6.0
+PyQt6-Qt6>=6.6.0
+PyQt6-sip>=13.6.0
+
+# HTTP Client
+requests>=2.31.0
+
+# ===== FREE ALTERNATIVES =====
+
+# STT - Free Offline Speech-to-Text (Faster-Whisper)
+faster-whisper>=0.10.0
+
+# TTS - Free Offline Text-to-Speech (pyttsx3)
+pyttsx3>=2.90
+
+# Required for pyttsx3 on Windows
+pywin32>=306; platform_system == "Windows"
+
+# Optional: For better audio format support
+av>=11.0.0

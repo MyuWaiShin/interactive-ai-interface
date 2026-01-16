@@ -40,6 +40,9 @@ temp_*.wav
 # YOLO Models
 *.pt
 
+# Local Docs
+git_instructions.md
+
 # IDEs
 .vscode/
 .idea/

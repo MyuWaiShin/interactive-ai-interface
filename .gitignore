@@ -37,6 +37,9 @@ sessions/
 logs/
 temp_*.wav
 
+# YOLO Models
+*.pt
+
 # IDEs
 .vscode/
 .idea/

@@ -27,3 +27,8 @@ PyQt6-sip>=13.6.0
 
 # HTTP Client
 requests>=2.31.0
+
+# Vision & Math
+ultralytics>=8.0.0
+opencv-python>=4.8.0
+scipy>=1.10.0

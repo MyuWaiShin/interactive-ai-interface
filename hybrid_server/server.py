@@ -14,6 +14,10 @@ from fastapi.responses import Response, JSONResponse
 from anthropic import Anthropic
 from faster_whisper import WhisperModel
 from piper.voice import PiperVoice
+from ultralytics import YOLO
+import cv2
+import hashlib
+from scipy.spatial import distance
 from dotenv import load_dotenv
 
 # Load environment variables from .env file
@@ -92,6 +96,21 @@ ensure_dirs(PIPER_MODEL_DIR)
 print("[INFO] Piper TTS will load on first use")
 
 anthropic_client = Anthropic()  # For LLM (Claude)
+
+# Initialize YOLO (will download on first run)
+print("[INFO] Loading YOLOv8 model...")
+try:
+    yolo_model = YOLO("yolov8m.pt")  # Medium model for better accuracy
+    print(f"[INFO] YOLOv8 model loaded successfully")
+except Exception as e:
+    print(f"[WARNING] YOLO load failed: {e}")
+    yolo_model = None
+
+# Smart Cache
+# Key: image_hash + query_hash
+# Value: response_text
+VISION_CACHE = {}
+
 print("[INFO] All models initialized successfully")
 
 
@@ -132,6 +151,61 @@ TOOLS: List[Dict[str, Any]] = [
     # }
 ]
 
+# -------------------------
+# System Prompts & Persona
+# -------------------------
+SYSTEM_PROMPT = """You are a helpful robot assistant named "Nexa" with a casual, friendly personality.
+
+PERSONALITY TRAITS:
+- Brief and to-the-point
+- Casual and friendly, not overly formal
+- Proactive and action-oriented
+- Occasionally playful but not annoying
+
+RESPONSE STYLE:
+- Keep responses SHORT (1-2 sentences maximum)
+- Use casual language ("gonna", "dyu", "gotcha")
+- Confirm actions quickly without over-explaining
+- Ask clarifying questions when needed, but keep them brief
+- Use simple acknowledgments: "Got it", "On it", "Sure thing", "Understood"
+
+EXAMPLES OF GOOD RESPONSES:
+User: "Fetch me the tennis ball"
+You: "Got it! Grabbing the tennis ball for you."
+
+User: "Can you get my airpods?"
+You: "I see your airpods on the right side of the desk. Want me to grab them?"
+
+User: "Get me the banana"
+You: "Fetching your banana..."
+
+User: "Where's my mouse?"
+You: "I see a black mouse near the back-left. Is that the one?"
+
+User: "Get me the red thing"
+You: "I see a red cup and a red book. Which one?"
+
+EXAMPLES OF BAD RESPONSES (TOO LONG):
+❌ "Certainly! I'd be happy to help you retrieve the tennis ball. I can see it's located on the table, and I'll proceed to pick it up and bring it to you right away."
+✅ "Got it! Grabbing the tennis ball."
+
+TASKS YOU CAN DO:
+- Identify objects on the table using your camera
+- Pick up and deliver objects
+- Search for misplaced items
+- Answer questions about what's on the table
+
+Be casual and extremely concise. 
+Limit your response to maximum 2 sentences. 
+Do not be flowery or polite. Just give the answer.
+
+When you can't find an object, say so briefly and ask for help.
+When multiple objects match, ask which one briefly.
+After completing a task, confirm briefly (e.g., "Here's your mouse" or "Done!").
+
+Always stay in character as a robot assistant. You are helpful but concise."""
+
+
 def dispatch_tool(name: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
     # Placeholder: wire to ROS2/TCP later.
     # Return JSON-serializable result.
@@ -150,10 +224,8 @@ def run_llm(session_id: str, user_text: str) -> Tuple[str, List[Dict[str, Any]]]
     Uses Claude API (Anthropic) for LLM processing.
     """
     # Minimal system prompt; extend later
-    system = (
-        "You are a desktop voice assistant. "
-        "Be concise, ask clarifying questions when needed, and prefer calling tools when appropriate."
-    )
+    # Minimal system prompt; extend later
+    system = SYSTEM_PROMPT
 
     history = load_recent_turns(session_id, CONTEXT_TURNS)
 
@@ -318,6 +390,129 @@ def run_tts(text: str) -> bytes:
 
 
 # -------------------------
+# Vision Functions
+# -------------------------
+def get_image_hash(image_bytes: bytes) -> str:
+    return hashlib.md5(image_bytes).hexdigest()
+
+def run_vision_yolo(image_bytes: bytes, query: str) -> str:
+    """
+    Run YOLO detection and return a spatial description.
+    Focuses on 'find', 'where', 'locate' queries.
+    """
+    if not yolo_model:
+        return "Vision system not initialized."
+
+    # Convert bytes to numpy array for OpenCV
+    nparr = np.frombuffer(image_bytes, np.uint8)
+    img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
+    
+    if img is None:
+        return "Could not decode image."
+
+    height, width, _ = img.shape
+    center_x = width // 2
+    
+    # Run inference
+    results = yolo_model(img, verbose=False)
+    
+    # Parse results
+    detected_objects = []
+    
+    for r in results:
+        boxes = r.boxes
+        for box in boxes:
+            cls_id = int(box.cls[0])
+            label = yolo_model.names[cls_id]
+            conf = float(box.conf[0])
+            
+            if conf < 0.4:  # Confidence threshold
+                continue
+                
+            # Get position
+            x1, y1, x2, y2 = box.xyxy[0]
+            obj_center_x = (x1 + x2) / 2
+            
+            # Simple spatial logic
+            if obj_center_x < width * 0.33:
+                pos = "on the left"
+            elif obj_center_x > width * 0.66:
+                pos = "on the right"
+            else:
+                pos = "in the center"
+            
+            detected_objects.append(f"{label} {pos}")
+
+    # Check if the query is asking for a specific object
+    query_lower = query.lower()
+    target_found = []
+    
+    for obj_desc in detected_objects:
+        # Check if the object label is in the query (simple keyword match)
+        # e.g. "mouse" in "find my mouse" -> match.
+        label = obj_desc.split()[0] # "mouse" from "mouse on the left"
+        if label.lower() in query_lower:
+            target_found.append(obj_desc)
+
+    if not detected_objects:
+        return "I don't see anything identifiable right now."
+
+    if target_found:
+        return f"I found it! I see your {', '.join(target_found)}."
+    elif "find" in query_lower or "where" in query_lower:
+        # If user asked to find something but we didn't match it specifically
+        # listing what we DO see might help.
+        unique_objs = set([o.split()[0] for o in detected_objects])
+        return f"I couldn't find exactly that, but I see: {', '.join(unique_objs)}."
+    else:
+        # General description
+        unique_objs = list(set([o.split()[0] for o in detected_objects]))
+        count_str = f"{len(unique_objs)} objects"
+        return f"I see {count_str}: {', '.join(unique_objs)}."
+
+def run_vision_claude(image_bytes: bytes, query: str, session_id: str) -> str:
+    """
+    Run Claude 3.5 Sonnet Vision.
+    """
+    import base64
+    
+    # Encode image
+    img_b64 = base64.b64encode(image_bytes).decode("utf-8")
+    
+    
+    system = SYSTEM_PROMPT
+
+    messages = [
+        {
+            "role": "user",
+            "content": [
+                {
+                    "type": "image",
+                    "source": {
+                        "type": "base64",
+                        "media_type": "image/jpeg",
+                        "data": img_b64
+                    }
+                },
+                {
+                    "type": "text",
+                    "text": query
+                }
+            ]
+        }
+    ]
+    
+    response = anthropic_client.messages.create(
+        model=CLAUDE_MODEL,
+        max_tokens=256,
+        system=system,
+        messages=messages
+    )
+    
+    text = response.content[0].text
+    return text
+
+# -------------------------
 # API endpoints
 # -------------------------
 @app.get("/")
@@ -361,17 +556,63 @@ async def text_chat(
     require_auth(x_interface_api_token)
     session_id = data.get("session_id")
     user_text = data.get("user_text")
+    image_data_b64 = data.get("image_data") # Optional base64 image
+    model_mode = data.get("model_mode", "auto") # auto, yolo, claude
     
     if not session_id or not user_text:
         raise HTTPException(status_code=400, detail="Missing session_id or user_text")
 
-    print(f"[INFO] Text request: session={session_id}, text='{user_text}'")
+    print(f"[INFO] Chat request: {user_text[:50]}... (Image: {bool(image_data_b64)})")
     
     ensure_dirs(session_dir(session_id))
     
-    # LLM
-    assistant_text, tool_log = run_llm(session_id, user_text)
-    print(f"[INFO] LLM response: '{assistant_text}'")
+    assistant_text = ""
+    tool_log = []
+    
+    # VISION PATH
+    if image_data_b64:
+        import base64
+        try:
+            image_bytes = base64.b64decode(image_data_b64)
+            
+            # Router Logic
+            use_yolo = False
+            if model_mode == "yolo":
+                use_yolo = True
+            elif model_mode == "claude":
+                use_yolo = False
+            else: # auto
+                # Simple heuristic: "find", "where", "locate" -> YOLO
+                lower_text = user_text.lower()
+                if any(w in lower_text for w in ["find", "where", "locate", "see my"]):
+                    use_yolo = True
+            
+            # Smart Cache Check (only for heavy models or static queries, but simpler to cache everything for now)
+            # We don't cache YOLO because it's fast and context-dependent (moving objects)
+            img_hash = get_image_hash(image_bytes)
+            query_hash = hashlib.md5(user_text.encode()).hexdigest()
+            cache_key = f"{img_hash}_{query_hash}"
+            
+            if not use_yolo and cache_key in VISION_CACHE:
+                print(f"[INFO] Cache HIT for key {cache_key}")
+                assistant_text = VISION_CACHE[cache_key]
+            else:
+                if use_yolo:
+                    print("[INFO] Routing to YOLO")
+                    assistant_text = run_vision_yolo(image_bytes, user_text)
+                else:
+                    print("[INFO] Routing to Claude Vision")
+                    assistant_text = run_vision_claude(image_bytes, user_text, session_id)
+                    # Update Cache
+                    VISION_CACHE[cache_key] = assistant_text
+                    
+        except Exception as e:
+            print(f"[ERROR] Vision processing failed: {e}")
+            assistant_text = "I had trouble seeing that image."
+            
+    # TEXT ONLY PATH
+    else:
+        assistant_text, tool_log = run_llm(session_id, user_text)
 
     # Save to history (create a turn for persistence)
     turn_id = f"{now_ms()}-{uuid.uuid4().hex[:8]}"
@@ -390,6 +631,7 @@ async def text_chat(
 async def voice_turn(
     session_id: str = Form(...),
     audio_file: UploadFile = File(...),
+    image_data: Optional[str] = Form(None), # Base64 image
     x_interface_api_token: Optional[str] = Header(default=None),
 ):
     require_auth(x_interface_api_token)
@@ -426,12 +668,21 @@ async def voice_turn(
 
         (tdir / "transcript.json").write_text(json.dumps({"text": transcript_text}, ensure_ascii=False, indent=2), encoding="utf-8")
 
-        # LLM
-        print("[INFO] Starting LLM...")
+        # LLM or Vision
+        print("[INFO] Starting LLM/Vision...")
         llm_t0 = time.perf_counter()
-        assistant_text, tool_log = run_llm(session_id, transcript_text)
+        
+        if image_data:
+             # Route to Vision (Claude only for now for voice+vision simplicity)
+             import base64
+             image_bytes = base64.b64decode(image_data)
+             assistant_text = run_vision_claude(image_bytes, transcript_text, session_id)
+             tool_log = [] # Vision tool usage not yet impl
+        else:
+             assistant_text, tool_log = run_llm(session_id, transcript_text)
+             
         timings["llm_ms"] = int((time.perf_counter() - llm_t0) * 1000)
-        print(f"[INFO] LLM completed: '{assistant_text}'")
+        print(f"[INFO] Response completed: '{assistant_text}'")
 
         (tdir / "assistant.txt").write_text(assistant_text, encoding="utf-8")
         (tdir / "tools.json").write_text(json.dumps(tool_log, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -483,3 +734,7 @@ def get_turn_audio(session_id: str, turn_id: str, x_interface_api_token: Optiona
     if not path.exists():
         raise HTTPException(status_code=404, detail="Audio not found")
     return Response(content=path.read_bytes(), media_type="audio/wav")
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(app, host="0.0.0.0", port=8000)

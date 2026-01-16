@@ -1,78 +1,66 @@
-# 🎙️ Modular Interactive AI Interface
+# 🎙️ Interactive AI Interface (V3 Vision)
 
-A professional, dual-mode voice assistant that lets you choose between **intelligence** (Claude 4.5) and **privacy** (Fully Local).
+A modular AI assistant with **Vision**, **Voice**, and **Smart Caching**. Supports hybrid intelligence (Claude 4.5 + YOLO) or offline mode.
 
-## 🌟 Overview
+## 🌟 Features
+- **Voice-to-Voice**: Talk naturally, get audio responses.
+- **Vision**: "See" your world with **YOLOv8** (Instant/Local) or **Claude 3.5 Vision** (Deep analysis).
+- **Smart Caching**: Saves API costs by remembering recent visual queries.
+- **Robot Ready**: Returns spatial descriptions ("on the left") for robotic integration.
 
-This project provides a single desktop interface (`apps/`) that works with two interchangeable backends:
+## 🚀 Quick Start (Hybrid Mode)
 
-1.  **Hybrid Server** (`hybrid_server/`): **Recommended**.
-    *   **Logic**: Anthropic Claude 4.5 Sonnet (Best-in-class intelligence).
-    *   **Audio**: Local Faster Whisper + Piper TTS (Free, private, fast).
-    *   **Cost**: Low (~$0.10/day).
-    *   **Best For**: Complex tasks, coding assistance, natural conversation.
+### 1. Prerequisites
+- Python 3.10+
+- A Webcam
+- Anthropic API Key (for Claude)
 
-2.  **Offline Server** (`offline_server/`): **Privacy Focused**.
-    *   **Logic**: Ollama (Llama 2, Mistral, etc.).
-    *   **Audio**: Local Faster Whisper + pyttsx3.
-    *   **Cost**: Free (Runs on your hardware).
-    *   **Best For**: Privacy, offline use, simple commands.
-
-## � Project Structure
-
+### 2. Install All Dependencies
+Open your terminal in the project root:
 ```bash
-voice-assistant/
-├── apps/                 # 🖥️ The Client
-│   └── desktop_app_v2.py #    The modern PyQt6 GUI application.
-│
-├── hybrid_server/        # 🧠 The Hybrid Backend
-│   ├── server.py         #    FastAPI server (Claude + Piper).
-│   └── .env              #    API keys and config.
-│
-├── offline_server/       # 🛡️ The Offline Backend
-│   ├── server.py         #    FastAPI server (Ollama + pyttsx3).
-│   └── requirements.txt  #    Offline-specific deps.
-│
-└── README.md             #    This file.
+# Install backend and frontend requirements
+pip install -r hybrid_server/requirements.txt
+pip install -r apps/requirements.txt
 ```
 
-## �️ Global Prerequisites
-
-Before running either version, you need:
-*   **Python 3.10+** installed.
-*   **Git** (to clone/push).
-
-## 🚀 Quick Start Guide
-
-### Step 1: Initialize the Project
-If you just cloned this, install the base dependencies for the client:
-```bash
-pip install PyQt6 requests sounddevice soundfile numpy
+### 3. Setup Configuration
+Create a `.env` file in `hybrid_server/` (see `.env.example`):
+```env
+INTERFACE_API_TOKEN=mws-ai-interface
+ANTHROPIC_API_KEY=sk-ant-...  # Your key here
 ```
 
-### Step 2: Choose Your Engine
-
-*   **Option A: Hybrid (Smartest)**
-    👉 **[Go to Hybrid Setup Guide](hybrid_server/README.md)**
-    *   *Requires an Anthropic API Key.*
-
-*   **Option B: Offline (Private)**
-    👉 **[Go to Offline Setup Guide](offline_server/README.md)**
-    *   *Requires Ollama installed.*
-
-### Step 3: Verify Setup (Optional)
-Run the included test script to check if your API keys and local models are working (for Hybrid mode):
+### 4. Run the Backend
 ```bash
-python test_api_setup.py
+python hybrid_server/server.py
+```
+> *Note: First run will download the YOLOv8 Medium model (~50MB) automatically.*
+
+### 5. Run the V3 App
+Open a **new** terminal window:
+```bash
+python apps/desktop_app_v3.py
 ```
 
-### Step 4: Run the Desktop Client
-Once your chosen server is running (on port 8000), launch the interface:
+## 🛠️ Troubleshooting
 
-```bash
-# From the root directory:
-python apps/desktop_app_v2.py
-```
+### "QThread: Destroyed while thread is still running"
+- **Cause**: Closing the app or stopping a process while a thread is active.
+- **Fix**: We updated V3.1 to handle this safely. Please restart the app.
 
-## 📄 License
-MIT License
+### "No camera feed"
+- Ensure no other application (Zoom, Teams) is using your webcam.
+- Check if `opencv-python` is installed (`pip install opencv-python`).
+
+### Latency / Speed
+- **YOLO (Find objects)**: Should be instant (<100ms) as it runs locally.
+- **Claude (Analysis)**: Takes 2-5s depending on internet/API.
+- **Voice**: ~1-2s latency is normal for this architecture (Record -> Upload -> Transcribe -> Think -> Speak).
+
+### GIT & Models
+- YOLO models (`*.pt`) are ignored by git to keep the repo light. They will download automatically when you start the server.
+
+## 📂 Project Structure
+- `apps/`: Desktop Client (PyQt6).
+- `hybrid_server/`: Fast API Backend (Claude, Whisper, PiperTTS, YOLO).
+- `offline_server/`: Alternative backend using Ollama (Privacy focused).
